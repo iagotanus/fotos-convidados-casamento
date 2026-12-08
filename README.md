@@ -2,6 +2,12 @@
 
 Site estático para exibir as fotos dos convidados e permitir o envio delas a uma pasta do Google Drive. O site pode ser publicado pelo GitHub Pages; o Google Apps Script faz a integração com o Drive.
 
+## Busca de fotos com selfie
+
+Na galeria, a pessoa pode tirar ou escolher uma selfie. A comparação facial é feita no navegador contra as imagens da galeria; a selfie e os descritores faciais não são enviados ao Apps Script nem armazenados. A biblioteca e os modelos de reconhecimento são carregados sob demanda do jsDelivr, portanto é necessária uma conexão com a internet para iniciar a busca. O navegador também precisa conseguir acessar as imagens da galeria; restrições de acesso/CORS do Drive podem impedir a análise de algumas fotos.
+
+O reconhecimento pode não encontrar todas as fotos e pode apresentar resultados incorretos. A selfie deve mostrar apenas uma pessoa. Os visitantes escolhem explicitamente a imagem que desejam usar na busca.
+
 ## Configuração do Google Drive
 
 1. Crie uma pasta no Drive dedicada às fotos que serão exibidas. A galeria lista todas as imagens dessa pasta, então não use uma pasta com arquivos privados.

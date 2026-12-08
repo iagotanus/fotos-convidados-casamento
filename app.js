@@ -1,14 +1,29 @@
 const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxueILP7LDvkwXNIyuEyPwX5Os0vYQPaN2cro6Xr47DZliIs_gGfWuydnxXM90iRasV/exec";
+const FACE_API_URL = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/dist/face-api.min.js";
+const FACE_API_INTEGRITY = "sha384-RJMMh0fwlB53Qq1Bn1+XUmUjo4hP+w8tsH/xyQS+yZIBHzsQHQ3a9S+OHgHRDCvz";
+const FACE_MODELS_URL = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model";
 const MAX_FILE_SIZE = 8 * 1024 * 1024;
 const ALLOWED_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const FACE_MATCH_THRESHOLD = 0.55;
 
 const galleryGrid = document.querySelector("#gallery-grid");
 const galleryStatus = document.querySelector("#gallery-status");
+const faceSearchForm = document.querySelector("#face-search-form");
+const selfieInput = document.querySelector("#selfie-file");
+const selfieFileName = document.querySelector("#selfie-file-name");
+const selfiePreview = document.querySelector("#selfie-preview");
+const faceSearchButton = document.querySelector("#face-search-button");
+const faceSearchClear = document.querySelector("#face-search-clear");
+const faceSearchStatus = document.querySelector("#face-search-status");
 const uploadForm = document.querySelector("#upload-form");
 const photoInput = document.querySelector("#photo-file");
 const fileName = document.querySelector("#file-name");
 const uploadButton = document.querySelector("#upload-button");
 const uploadStatus = document.querySelector("#upload-status");
+let galleryPhotos = [];
+let selfiePreviewUrl = "";
+let faceApiPromise;
+let faceModelsPromise;
 
 photoInput.addEventListener("change", () => {
   const files = Array.from(photoInput.files);
@@ -19,9 +34,217 @@ photoInput.addEventListener("change", () => {
       : `${files.length} fotos selecionadas`;
 });
 
+selfieInput.addEventListener("change", () => {
+  const [file] = selfieInput.files;
+  if (!file) {
+    clearSelfiePreview();
+    return;
+  }
+  if (!ALLOWED_TYPES.has(file.type) || file.size > MAX_FILE_SIZE) {
+    selfieInput.value = "";
+    clearSelfiePreview();
+    selfieFileName.textContent = "Tirar ou escolher uma selfie";
+    faceSearchButton.disabled = true;
+    faceSearchClear.hidden = true;
+    resetGallerySearch();
+    showFaceSearchStatus("Escolha uma imagem JPEG, PNG ou WebP de até 8 MB.", "error");
+    return;
+  }
+
+  clearSelfiePreview();
+  selfiePreviewUrl = URL.createObjectURL(file);
+  selfiePreview.src = selfiePreviewUrl;
+  selfiePreview.hidden = false;
+  selfieFileName.textContent = file.name;
+  faceSearchButton.disabled = false;
+  faceSearchClear.hidden = false;
+  showFaceSearchStatus("Selfie selecionada. Ao buscar, ela será processada somente neste navegador.", "");
+  resetGallerySearch();
+});
+
+faceSearchClear.addEventListener("click", () => {
+  selfieInput.value = "";
+  clearSelfiePreview();
+  selfieFileName.textContent = "Tirar ou escolher uma selfie";
+  faceSearchButton.disabled = true;
+  faceSearchClear.hidden = true;
+  showFaceSearchStatus("A selfie será usada somente para esta busca.", "");
+  resetGallerySearch();
+});
+
+faceSearchForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const [selfie] = selfieInput.files;
+  if (!selfie || galleryPhotos.length === 0) {
+    showFaceSearchStatus(
+      selfie ? "Ainda não há fotos carregadas para pesquisar." : "Tire ou escolha uma selfie para começar.",
+      "error"
+    );
+    return;
+  }
+
+  setFaceSearchBusy(true);
+  try {
+    showFaceSearchStatus("Preparando a busca no navegador…", "");
+    const faceapi = await loadFaceApi();
+    await loadFaceModels(faceapi);
+
+    const selfieImage = await loadImage(selfiePreviewUrl);
+    const selfieFaces = await detectFaces(faceapi, selfieImage);
+    if (selfieFaces.length === 0) {
+      showFaceSearchStatus("Não encontramos um rosto na selfie. Tente outra foto, com o rosto visível e de frente.", "error");
+      return;
+    }
+    if (selfieFaces.length > 1) {
+      showFaceSearchStatus("A selfie precisa mostrar apenas uma pessoa. Escolha outra foto e tente novamente.", "error");
+      return;
+    }
+
+    const matches = [];
+    let inaccessiblePhotos = 0;
+    for (const [index, entry] of galleryPhotos.entries()) {
+      showFaceSearchStatus(`Comparando fotos ${index + 1} de ${galleryPhotos.length}…`, "");
+      try {
+        const analysisImage = await loadImage(entry.url, true);
+        const faces = await detectFaces(faceapi, analysisImage);
+        const distance = faces.reduce(
+          (best, face) => Math.min(best, faceapi.euclideanDistance(selfieFaces[0].descriptor, face.descriptor)),
+          Infinity
+        );
+        if (distance < FACE_MATCH_THRESHOLD) {
+          matches.push({ entry: entry, distance: distance });
+        }
+      } catch (error) {
+        console.error("Não foi possível analisar uma foto da galeria.", error);
+        inaccessiblePhotos += 1;
+      }
+    }
+
+    galleryPhotos.forEach((entry) => {
+      entry.card.hidden = true;
+    });
+    matches.sort((first, second) => first.distance - second.distance);
+    matches.forEach(({ entry }) => {
+      entry.card.hidden = false;
+      galleryGrid.append(entry.card);
+    });
+
+    const matchCount = matches.length;
+    galleryStatus.textContent = matchCount
+      ? `${matchCount} ${matchCount === 1 ? "foto encontrada" : "fotos encontradas"} para esta selfie.`
+      : "Não encontramos fotos correspondentes. Tente outra selfie ou veja a galeria completa.";
+    if (inaccessiblePhotos > 0) {
+      showFaceSearchStatus(
+        `${inaccessiblePhotos} ${inaccessiblePhotos === 1 ? "foto não pôde" : "fotos não puderam"} ser analisada${inaccessiblePhotos === 1 ? "" : "s"}. ${matchCount ? "Os resultados podem estar incompletos." : "Verifique se as imagens do Drive permitem acesso pelo navegador."}`,
+        matchCount ? "" : "error"
+      );
+    } else {
+      showFaceSearchStatus("Busca concluída. A selfie não foi enviada nem salva.", "success");
+    }
+  } catch (error) {
+    console.error("Falha na busca por selfie.", error);
+    showFaceSearchStatus("Não foi possível concluir a busca. Verifique sua conexão e tente novamente.", "error");
+  } finally {
+    setFaceSearchBusy(false);
+  }
+});
+
 function showUploadStatus(message, state) {
   uploadStatus.textContent = message;
   uploadStatus.dataset.state = state;
+}
+
+function showFaceSearchStatus(message, state) {
+  faceSearchStatus.textContent = message;
+  faceSearchStatus.dataset.state = state;
+}
+
+function clearSelfiePreview() {
+  if (selfiePreviewUrl) {
+    URL.revokeObjectURL(selfiePreviewUrl);
+    selfiePreviewUrl = "";
+  }
+  selfiePreview.removeAttribute("src");
+  selfiePreview.hidden = true;
+}
+
+function setFaceSearchBusy(isBusy) {
+  faceSearchButton.disabled = isBusy || !selfieInput.files.length;
+  selfieInput.disabled = isBusy;
+  faceSearchClear.disabled = isBusy;
+  faceSearchButton.innerHTML = isBusy
+    ? "Buscando…"
+    : 'Buscar minhas fotos <span aria-hidden="true">⌕</span>';
+}
+
+function resetGallerySearch() {
+  galleryPhotos.forEach((entry) => {
+    entry.card.hidden = false;
+    galleryGrid.append(entry.card);
+  });
+  galleryStatus.textContent = galleryPhotos.length
+    ? `${galleryPhotos.length} ${galleryPhotos.length === 1 ? "foto" : "fotos"} na galeria`
+    : "Ainda não há fotos na galeria. Envie a primeira!";
+}
+
+function loadFaceApi() {
+  if (window.faceapi) {
+    return Promise.resolve(window.faceapi);
+  }
+  if (!faceApiPromise) {
+    faceApiPromise = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = FACE_API_URL;
+      script.integrity = FACE_API_INTEGRITY;
+      script.crossOrigin = "anonymous";
+      script.onload = () => {
+        if (window.faceapi) {
+          resolve(window.faceapi);
+        } else {
+          reject(new Error("A biblioteca de reconhecimento facial não foi carregada."));
+        }
+      };
+      script.onerror = () => reject(new Error("Não foi possível carregar a biblioteca de reconhecimento facial."));
+      document.head.append(script);
+    }).catch((error) => {
+      faceApiPromise = undefined;
+      throw error;
+    });
+  }
+  return faceApiPromise;
+}
+
+function loadFaceModels(faceapi) {
+  if (!faceModelsPromise) {
+    faceModelsPromise = Promise.all([
+      faceapi.nets.ssdMobilenetv1.loadFromUri(FACE_MODELS_URL),
+      faceapi.nets.faceLandmark68Net.loadFromUri(FACE_MODELS_URL),
+      faceapi.nets.faceRecognitionNet.loadFromUri(FACE_MODELS_URL),
+    ]).catch((error) => {
+      faceModelsPromise = undefined;
+      throw error;
+    });
+  }
+  return faceModelsPromise;
+}
+
+function detectFaces(faceapi, image) {
+  return faceapi
+    .detectAllFaces(image, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.5, maxResults: 20 }))
+    .withFaceLandmarks()
+    .withFaceDescriptors();
+}
+
+function loadImage(source, useCors = false) {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error("Não foi possível abrir a imagem ou o navegador não permite analisá-la."));
+    if (useCors) {
+      image.crossOrigin = "anonymous";
+    }
+    image.src = source;
+  });
 }
 
 function loadGallery() {
@@ -51,6 +274,7 @@ function loadGallery() {
     }
 
     galleryGrid.replaceChildren();
+    galleryPhotos = [];
     result.photos.forEach((photo) => {
       const card = document.createElement("figure");
       const image = document.createElement("img");
@@ -62,6 +286,7 @@ function loadGallery() {
       card.className = "photo-card";
       card.append(image, caption);
       galleryGrid.append(card);
+      galleryPhotos.push({ card: card, url: photo.url });
     });
     galleryStatus.textContent = result.photos.length
       ? `${result.photos.length} ${result.photos.length === 1 ? "foto" : "fotos"} compartilhada${result.photos.length === 1 ? "" : "s"}`
