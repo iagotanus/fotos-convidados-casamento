@@ -2,6 +2,8 @@ const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxueILP7LDvkwXN
 const FACE_API_URL = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/dist/face-api.min.js";
 const FACE_API_INTEGRITY = "sha384-RJMMh0fwlB53Qq1Bn1+XUmUjo4hP+w8tsH/xyQS+yZIBHzsQHQ3a9S+OHgHRDCvz";
 const FACE_MODELS_URL = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model";
+const JSZIP_URL = "https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js";
+const JSZIP_INTEGRITY = "sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG";
 const MAX_FILE_SIZE = 8 * 1024 * 1024;
 const ALLOWED_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const FACE_MATCH_THRESHOLD = 0.55;
@@ -15,6 +17,8 @@ const selfiePreview = document.querySelector("#selfie-preview");
 const faceSearchButton = document.querySelector("#face-search-button");
 const faceSearchClear = document.querySelector("#face-search-clear");
 const faceSearchStatus = document.querySelector("#face-search-status");
+const downloadMatchesButton = document.querySelector("#download-matches-button");
+const downloadZipLink = document.querySelector("#download-zip-link");
 const uploadForm = document.querySelector("#upload-form");
 const photoInput = document.querySelector("#photo-file");
 const fileName = document.querySelector("#file-name");
@@ -24,6 +28,9 @@ let galleryPhotos = [];
 let selfiePreviewUrl = "";
 let faceApiPromise;
 let faceModelsPromise;
+let zipLibraryPromise;
+let matchedPhotos = [];
+let preparedZipUrl = "";
 
 photoInput.addEventListener("change", () => {
   const files = Array.from(photoInput.files);
@@ -35,6 +42,7 @@ photoInput.addEventListener("change", () => {
 });
 
 selfieInput.addEventListener("change", () => {
+  resetMatchDownload();
   const [file] = selfieInput.files;
   if (!file) {
     clearSelfiePreview();
@@ -65,6 +73,7 @@ selfieInput.addEventListener("change", () => {
 faceSearchClear.addEventListener("click", () => {
   selfieInput.value = "";
   clearSelfiePreview();
+  resetMatchDownload();
   selfieFileName.textContent = "Tirar ou escolher uma selfie";
   faceSearchButton.disabled = true;
   faceSearchClear.hidden = true;
@@ -74,6 +83,7 @@ faceSearchClear.addEventListener("click", () => {
 
 faceSearchForm.addEventListener("submit", async (event) => {
   event.preventDefault();
+  resetMatchDownload();
   const [selfie] = selfieInput.files;
   if (!selfie || galleryPhotos.length === 0) {
     showFaceSearchStatus(
@@ -143,6 +153,12 @@ faceSearchForm.addEventListener("submit", async (event) => {
     });
 
     const matchCount = matches.length;
+    matchedPhotos = matches.map(({ entry }) => entry);
+    if (matchCount > 0) {
+      downloadMatchesButton.textContent = `Preparar download (${matchCount} ${matchCount === 1 ? "foto" : "fotos"})`;
+      downloadMatchesButton.disabled = false;
+      downloadMatchesButton.hidden = false;
+    }
     galleryStatus.textContent = matchCount
       ? `${matchCount} ${matchCount === 1 ? "foto encontrada" : "fotos encontradas"} para esta selfie.`
       : "Não encontramos fotos correspondentes. Tente outra selfie ou veja a galeria completa.";
@@ -162,9 +178,144 @@ faceSearchForm.addEventListener("submit", async (event) => {
   }
 });
 
+downloadMatchesButton.addEventListener("click", async () => {
+  const photosToDownload = matchedPhotos.slice();
+  if (photosToDownload.length === 0) {
+    return;
+  }
+
+  downloadMatchesButton.disabled = true;
+  selfieInput.disabled = true;
+  faceSearchButton.disabled = true;
+  faceSearchClear.disabled = true;
+
+  try {
+    showFaceSearchStatus("Preparando as fotos para download…", "");
+    const JSZip = await loadZipLibrary();
+    const archive = new JSZip();
+    const usedNames = new Set();
+    const failedDownloads = [];
+    let completedDownloads = 0;
+    let nextPhotoIndex = 0;
+
+    const downloadNextPhoto = async () => {
+      while (nextPhotoIndex < photosToDownload.length) {
+        const entry = photosToDownload[nextPhotoIndex];
+        nextPhotoIndex += 1;
+        try {
+          const response = await fetch(entry.url, { mode: "cors" });
+          if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+          }
+          const blob = await response.blob();
+          archive.file(getUniqueZipFilename(entry.name, usedNames), blob);
+        } catch (error) {
+          failedDownloads.push(`${entry.name}: ${error.message}`);
+        } finally {
+          completedDownloads += 1;
+          showFaceSearchStatus(
+            `Preparando fotos: ${completedDownloads} de ${photosToDownload.length}…`,
+            ""
+          );
+        }
+      }
+    };
+
+    await Promise.all(
+      Array.from(
+        { length: Math.min(2, photosToDownload.length) },
+        () => downloadNextPhoto()
+      )
+    );
+
+    if (failedDownloads.length > 0) {
+      throw new Error(
+        `Não foi possível baixar ${failedDownloads.length} ${failedDownloads.length === 1 ? "foto" : "fotos"}: ${failedDownloads.slice(0, 3).join(" | ")}`
+      );
+    }
+
+    showFaceSearchStatus("Compactando as fotos encontradas…", "");
+    const zipBlob = await archive.generateAsync(
+      { type: "blob", compression: "STORE" },
+      (progress) => showFaceSearchStatus(`Montando o ZIP: ${Math.round(progress.percent)}%…`, "")
+    );
+    preparedZipUrl = URL.createObjectURL(zipBlob);
+    downloadZipLink.href = preparedZipUrl;
+    downloadZipLink.download = `fotos-encontradas-${new Date().toISOString().slice(0, 10)}.zip`;
+    downloadZipLink.textContent = `Salvar ZIP (${photosToDownload.length} ${photosToDownload.length === 1 ? "foto" : "fotos"})`;
+    downloadZipLink.hidden = false;
+    downloadMatchesButton.hidden = true;
+    showFaceSearchStatus("Arquivo pronto. Toque em “Salvar ZIP” para baixar no dispositivo.", "success");
+  } catch (error) {
+    console.error("Falha ao preparar o download das fotos encontradas.", error);
+    showFaceSearchStatus(error.message || "Não foi possível preparar o download. Tente novamente.", "error");
+  } finally {
+    downloadMatchesButton.disabled = false;
+    selfieInput.disabled = false;
+    faceSearchButton.disabled = !selfieInput.files.length;
+    faceSearchClear.disabled = false;
+  }
+});
+
 function showUploadStatus(message, state) {
   uploadStatus.textContent = message;
   uploadStatus.dataset.state = state;
+}
+
+function resetMatchDownload() {
+  matchedPhotos = [];
+  downloadMatchesButton.hidden = true;
+  downloadMatchesButton.disabled = true;
+  downloadMatchesButton.textContent = "Preparar download das fotos";
+  downloadZipLink.hidden = true;
+  downloadZipLink.removeAttribute("href");
+  downloadZipLink.removeAttribute("download");
+  if (preparedZipUrl) {
+    URL.revokeObjectURL(preparedZipUrl);
+    preparedZipUrl = "";
+  }
+}
+
+function loadZipLibrary() {
+  if (window.JSZip) {
+    return Promise.resolve(window.JSZip);
+  }
+  if (!zipLibraryPromise) {
+    zipLibraryPromise = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = JSZIP_URL;
+      script.integrity = JSZIP_INTEGRITY;
+      script.crossOrigin = "anonymous";
+      script.onload = () => {
+        if (window.JSZip) {
+          resolve(window.JSZip);
+        } else {
+          reject(new Error("A biblioteca de download não foi carregada."));
+        }
+      };
+      script.onerror = () => reject(new Error("Não foi possível carregar a biblioteca de download."));
+      document.head.append(script);
+    }).catch((error) => {
+      zipLibraryPromise = undefined;
+      throw error;
+    });
+  }
+  return zipLibraryPromise;
+}
+
+function getUniqueZipFilename(filename, usedNames) {
+  const safeName = filename.replace(/[\\/:*?"<>|]/g, "_").trim() || "foto";
+  const extensionIndex = safeName.lastIndexOf(".");
+  const basename = extensionIndex > 0 ? safeName.slice(0, extensionIndex) : safeName;
+  const extension = extensionIndex > 0 ? safeName.slice(extensionIndex) : "";
+  let uniqueName = safeName;
+  let suffix = 2;
+  while (usedNames.has(uniqueName.toLowerCase())) {
+    uniqueName = `${basename} (${suffix})${extension}`;
+    suffix += 1;
+  }
+  usedNames.add(uniqueName.toLowerCase());
+  return uniqueName;
 }
 
 function showFaceSearchStatus(message, state) {
@@ -301,7 +452,7 @@ function loadGallery() {
       card.className = "photo-card";
       card.append(image, caption);
       galleryGrid.append(card);
-      galleryPhotos.push({ card: card, url: imageUrl });
+      galleryPhotos.push({ card: card, name: photo.name, url: imageUrl });
     });
     galleryStatus.textContent = result.photos.length
       ? `${result.photos.length} ${result.photos.length === 1 ? "foto" : "fotos"} compartilhada${result.photos.length === 1 ? "" : "s"}`

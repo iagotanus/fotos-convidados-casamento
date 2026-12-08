@@ -328,6 +328,25 @@ h2 {
   opacity: .58;
 }
 
+.face-search__buttons .face-search__download {
+  margin-top: 10px;
+  border: 1px solid #b8c2b4;
+  color: var(--green);
+  background: var(--paper);
+}
+
+.face-search__buttons .face-search__download[hidden],
+.face-search__buttons .face-search__download-link[hidden] {
+  display: none;
+}
+
+.face-search__buttons .face-search__download-link {
+  width: 100%;
+  margin-top: 10px;
+  text-align: center;
+  font-size: .82rem;
+}
+
 .face-search__clear {
   display: block;
   margin: 9px auto 0;
