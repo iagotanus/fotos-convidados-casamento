@@ -279,14 +279,16 @@ function loadGallery() {
       const card = document.createElement("figure");
       const image = document.createElement("img");
       const caption = document.createElement("figcaption");
-      image.src = photo.url;
+      const imageUrl = getDriveImageUrl(photo.url);
+      image.crossOrigin = "anonymous";
+      image.src = imageUrl;
       image.alt = photo.name;
       image.loading = "lazy";
       caption.textContent = photo.name;
       card.className = "photo-card";
       card.append(image, caption);
       galleryGrid.append(card);
-      galleryPhotos.push({ card: card, url: photo.url });
+      galleryPhotos.push({ card: card, url: imageUrl });
     });
     galleryStatus.textContent = result.photos.length
       ? `${result.photos.length} ${result.photos.length === 1 ? "foto" : "fotos"} compartilhada${result.photos.length === 1 ? "" : "s"}`
@@ -299,6 +301,17 @@ function loadGallery() {
   };
   script.src = `${APPS_SCRIPT_URL}?action=list&callback=${callbackName}`;
   document.head.append(script);
+}
+
+function getDriveImageUrl(imageUrl) {
+  const url = new URL(imageUrl);
+  if (url.hostname !== "drive.google.com" || url.pathname !== "/thumbnail") {
+    return imageUrl;
+  }
+  const fileId = url.searchParams.get("id");
+  return fileId
+    ? `https://lh3.googleusercontent.com/d/${encodeURIComponent(fileId)}=w1600`
+    : imageUrl;
 }
 
 uploadForm.addEventListener("submit", async (event) => {

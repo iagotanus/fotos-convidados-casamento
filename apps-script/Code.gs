@@ -85,7 +85,7 @@ function listPhotos_() {
     }
     photos.push({
       name: file.getName(),
-      url: "https://drive.google.com/thumbnail?id=" + encodeURIComponent(file.getId()) + "&sz=w1600",
+      url: "https://lh3.googleusercontent.com/d/" + encodeURIComponent(file.getId()) + "=w1600",
       updated: file.getLastUpdated().getTime()
     });
   }

@@ -4,7 +4,7 @@ Site estático para exibir as fotos dos convidados e permitir o envio delas a um
 
 ## Busca de fotos com selfie
 
-Na galeria, a pessoa pode tirar ou escolher uma selfie. A comparação facial é feita no navegador contra as imagens da galeria; a selfie e os descritores faciais não são enviados ao Apps Script nem armazenados. A biblioteca e os modelos de reconhecimento são carregados sob demanda do jsDelivr, portanto é necessária uma conexão com a internet para iniciar a busca. O navegador também precisa conseguir acessar as imagens da galeria; restrições de acesso/CORS do Drive podem impedir a análise de algumas fotos.
+Na galeria, a pessoa pode tirar ou escolher uma selfie. A comparação facial é feita no navegador contra as imagens da galeria; a selfie e os descritores faciais não são enviados ao Apps Script nem armazenados. A biblioteca e os modelos de reconhecimento são carregados sob demanda do jsDelivr, portanto é necessária uma conexão com a internet para iniciar a busca. As imagens do Drive são carregadas por URLs diretas do `googleusercontent.com` para permitir a análise pelo navegador.
 
 O reconhecimento pode não encontrar todas as fotos e pode apresentar resultados incorretos. A selfie deve mostrar apenas uma pessoa. Os visitantes escolhem explicitamente a imagem que desejam usar na busca.
 
@@ -19,7 +19,7 @@ O reconhecimento pode não encontrar todas as fotos e pode apresentar resultados
 7. Em [`app.js`](app.js), atribua essa URL à constante `APPS_SCRIPT_URL`.
 8. Compartilhe a **pasta** no Drive com acesso de visualização para **qualquer pessoa com o link**. As fotos enviadas herdam o acesso da pasta; o script não altera as permissões individualmente. Se sua conta ou organização não permitir compartilhamento público, as fotos não poderão ser exibidas publicamente.
 
-Sempre que alterar `Code.gs`, publique uma **nova versão** em **Implantar → Gerenciar implantações → Editar → Nova versão → Implantar**. Alterações em `app.js` também precisam ser publicadas no GitHub Pages para chegarem ao site.
+Sempre que alterar `Code.gs`, publique uma **nova versão** em **Implantar → Gerenciar implantações → Editar → Nova versão → Implantar**. A galeria também converte os links antigos de miniatura para URLs diretas para manter compatibilidade com implantações existentes. Alterações em `app.js` também precisam ser publicadas no GitHub Pages para chegarem ao site.
 
 Se o envio falhar, abra **Apps Script → Execuções** no mesmo projeto e confira a execução mais recente de `doPost`. O script registra `UPLOAD_STARTED`, `UPLOAD_SUCCEEDED` ou `UPLOAD_FAILED` e a etapa da falha. Se nenhuma execução aparecer, confira se está olhando o projeto associado à URL `/exec` configurada em `app.js`.
 
