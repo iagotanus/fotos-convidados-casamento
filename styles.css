@@ -328,6 +328,36 @@ h2 {
   opacity: .58;
 }
 
+#face-search-button[data-loading="true"] {
+  gap: 10px;
+  cursor: progress;
+}
+
+.face-search__spinner {
+  display: none;
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: face-search-spin .8s linear infinite;
+}
+
+#face-search-button[data-loading="true"] .face-search__spinner {
+  display: inline-block;
+}
+
+#face-search-button[data-loading="true"] .face-search__search-icon {
+  display: none;
+}
+
+@keyframes face-search-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .face-search__buttons .face-search__download {
   margin-top: 10px;
   border: 1px solid #b8c2b4;
@@ -617,5 +647,9 @@ h2 {
   *::after {
     scroll-behavior: auto !important;
     transition-duration: .01ms !important;
+  }
+
+  .face-search__spinner {
+    animation: none;
   }
 }

@@ -15,6 +15,7 @@ const selfieInput = document.querySelector("#selfie-file");
 const selfieFileName = document.querySelector("#selfie-file-name");
 const selfiePreview = document.querySelector("#selfie-preview");
 const faceSearchButton = document.querySelector("#face-search-button");
+const faceSearchButtonLabel = document.querySelector("#face-search-button-label");
 const faceSearchClear = document.querySelector("#face-search-clear");
 const faceSearchStatus = document.querySelector("#face-search-status");
 const downloadMatchesButton = document.querySelector("#download-matches-button");
@@ -31,6 +32,7 @@ let faceModelsPromise;
 let zipLibraryPromise;
 let matchedPhotos = [];
 let preparedZipUrl = "";
+let galleryLoading = true;
 
 photoInput.addEventListener("change", () => {
   const files = Array.from(photoInput.files);
@@ -52,7 +54,7 @@ selfieInput.addEventListener("change", () => {
     selfieInput.value = "";
     clearSelfiePreview();
     selfieFileName.textContent = "Tirar ou escolher uma selfie";
-    faceSearchButton.disabled = true;
+    updateFaceSearchButton();
     faceSearchClear.hidden = true;
     resetGallerySearch();
     showFaceSearchStatus("Escolha uma imagem JPEG, PNG ou WebP de até 8 MB.", "error");
@@ -64,7 +66,7 @@ selfieInput.addEventListener("change", () => {
   selfiePreview.src = selfiePreviewUrl;
   selfiePreview.hidden = false;
   selfieFileName.textContent = file.name;
-  faceSearchButton.disabled = false;
+  updateFaceSearchButton();
   faceSearchClear.hidden = false;
   showFaceSearchStatus("Selfie selecionada. Ao buscar, ela será processada somente neste navegador.", "");
   resetGallerySearch();
@@ -75,7 +77,7 @@ faceSearchClear.addEventListener("click", () => {
   clearSelfiePreview();
   resetMatchDownload();
   selfieFileName.textContent = "Tirar ou escolher uma selfie";
-  faceSearchButton.disabled = true;
+  updateFaceSearchButton();
   faceSearchClear.hidden = true;
   showFaceSearchStatus("A selfie será usada somente para esta busca.", "");
   resetGallerySearch();
@@ -332,13 +334,24 @@ function clearSelfiePreview() {
   selfiePreview.hidden = true;
 }
 
+function updateFaceSearchButton(isSearching = false) {
+  const isLoading = galleryLoading || isSearching;
+  faceSearchButton.disabled = isLoading || !selfieInput.files.length || galleryPhotos.length === 0;
+  faceSearchButton.dataset.loading = String(isLoading);
+  faceSearchButton.setAttribute("aria-busy", String(isLoading));
+  faceSearchButtonLabel.textContent = galleryLoading
+    ? "Carregando fotos…"
+    : isSearching
+      ? "Buscando…"
+      : galleryPhotos.length > 0
+        ? "Buscar minhas fotos"
+        : "Fotos indisponíveis";
+}
+
 function setFaceSearchBusy(isBusy) {
-  faceSearchButton.disabled = isBusy || !selfieInput.files.length;
+  updateFaceSearchButton(isBusy);
   selfieInput.disabled = isBusy;
   faceSearchClear.disabled = isBusy;
-  faceSearchButton.innerHTML = isBusy
-    ? "Buscando…"
-    : 'Buscar minhas fotos <span aria-hidden="true">⌕</span>';
 }
 
 function resetGallerySearch() {
@@ -412,7 +425,11 @@ function loadImage(source, useCors = false) {
 }
 
 function loadGallery() {
+  galleryLoading = true;
+  updateFaceSearchButton();
   if (!APPS_SCRIPT_URL) {
+    galleryLoading = false;
+    updateFaceSearchButton();
     galleryStatus.textContent = "A galeria aparecerá aqui depois que a integração com o Google Drive for configurada.";
     return;
   }
@@ -421,6 +438,8 @@ function loadGallery() {
   const script = document.createElement("script");
   const timeout = window.setTimeout(() => {
     cleanup();
+    galleryLoading = false;
+    updateFaceSearchButton();
     galleryStatus.textContent = "O carregamento da lista de fotos demorou mais que o esperado. Confira o Apps Script e tente novamente.";
   }, 45000);
 
@@ -433,6 +452,8 @@ function loadGallery() {
   window[callbackName] = (result) => {
     cleanup();
     if (!result.success) {
+      galleryLoading = false;
+      updateFaceSearchButton();
       galleryStatus.textContent = result.error || "Não foi possível carregar as fotos.";
       return;
     }
@@ -454,6 +475,8 @@ function loadGallery() {
       galleryGrid.append(card);
       galleryPhotos.push({ card: card, name: photo.name, url: imageUrl });
     });
+    galleryLoading = false;
+    updateFaceSearchButton();
     galleryStatus.textContent = result.photos.length
       ? `${result.photos.length} ${result.photos.length === 1 ? "foto" : "fotos"} compartilhada${result.photos.length === 1 ? "" : "s"}`
       : "Ainda não há fotos na galeria. Envie a primeira!";
@@ -461,6 +484,8 @@ function loadGallery() {
 
   script.onerror = () => {
     cleanup();
+    galleryLoading = false;
+    updateFaceSearchButton();
     galleryStatus.textContent = "Não foi possível conectar ao Google Drive. Confira a URL do Apps Script.";
   };
   script.src = `${APPS_SCRIPT_URL}?action=list&callback=${callbackName}`;
