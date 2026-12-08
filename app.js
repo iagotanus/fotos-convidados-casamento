@@ -14,6 +14,11 @@ const faceSearchForm = document.querySelector("#face-search-form");
 const selfieInput = document.querySelector("#selfie-file");
 const selfieFileName = document.querySelector("#selfie-file-name");
 const selfiePreview = document.querySelector("#selfie-preview");
+const cameraStartButton = document.querySelector("#camera-start-button");
+const cameraPanel = document.querySelector("#camera-panel");
+const cameraVideo = document.querySelector("#selfie-camera");
+const captureSelfieButton = document.querySelector("#capture-selfie-button");
+const closeCameraButton = document.querySelector("#close-camera-button");
 const faceSearchButton = document.querySelector("#face-search-button");
 const faceSearchButtonLabel = document.querySelector("#face-search-button-label");
 const faceSearchClear = document.querySelector("#face-search-clear");
@@ -33,6 +38,7 @@ let zipLibraryPromise;
 let matchedPhotos = [];
 let preparedZipUrl = "";
 let galleryLoading = true;
+let cameraStream;
 
 photoInput.addEventListener("change", () => {
   const files = Array.from(photoInput.files);
@@ -44,6 +50,7 @@ photoInput.addEventListener("change", () => {
 });
 
 selfieInput.addEventListener("change", () => {
+  stopCamera();
   resetMatchDownload();
   const [file] = selfieInput.files;
   if (!file) {
@@ -53,7 +60,7 @@ selfieInput.addEventListener("change", () => {
   if (!ALLOWED_TYPES.has(file.type) || file.size > MAX_FILE_SIZE) {
     selfieInput.value = "";
     clearSelfiePreview();
-    selfieFileName.textContent = "Tirar ou escolher uma selfie";
+    selfieFileName.textContent = "Escolher uma selfie";
     updateFaceSearchButton();
     faceSearchClear.hidden = true;
     resetGallerySearch();
@@ -74,6 +81,7 @@ selfieInput.addEventListener("change", () => {
 
 faceSearchClear.addEventListener("click", () => {
   selfieInput.value = "";
+  stopCamera();
   clearSelfiePreview();
   resetMatchDownload();
   selfieFileName.textContent = "Tirar ou escolher uma selfie";
@@ -82,6 +90,86 @@ faceSearchClear.addEventListener("click", () => {
   showFaceSearchStatus("A selfie será usada somente para esta busca.", "");
   resetGallerySearch();
 });
+
+cameraStartButton.addEventListener("click", async () => {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    showFaceSearchStatus(getCameraErrorMessage(), "error");
+    return;
+  }
+
+  cameraStartButton.disabled = true;
+  showFaceSearchStatus("Aguardando permissão para acessar a câmera…", "");
+  try {
+    cameraStream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: {
+        facingMode: { ideal: "user" },
+        width: { ideal: 1280 },
+        height: { ideal: 720 }
+      }
+    });
+    cameraVideo.srcObject = cameraStream;
+    cameraPanel.hidden = false;
+    cameraStartButton.hidden = true;
+    await cameraVideo.play();
+    showFaceSearchStatus("Posicione o rosto e toque em “Capturar selfie”.", "");
+  } catch (error) {
+    console.error("Não foi possível iniciar a câmera.", error);
+    stopCamera();
+    showFaceSearchStatus(getCameraErrorMessage(error), "error");
+  } finally {
+    cameraStartButton.disabled = false;
+  }
+});
+
+captureSelfieButton.addEventListener("click", async () => {
+  if (!cameraStream || !cameraVideo.videoWidth) {
+    showFaceSearchStatus("A câmera ainda não está pronta. Aguarde um instante e tente novamente.", "error");
+    return;
+  }
+
+  captureSelfieButton.disabled = true;
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = cameraVideo.videoWidth;
+    canvas.height = cameraVideo.videoHeight;
+    const context = canvas.getContext("2d");
+    if (!context) {
+      throw new Error("Não foi possível preparar a captura da câmera.");
+    }
+    context.drawImage(cameraVideo, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((resolve, reject) => {
+      canvas.toBlob((result) => {
+        if (result) {
+          resolve(result);
+        } else {
+          reject(new Error("Não foi possível criar a selfie. Tente novamente."));
+        }
+      }, "image/jpeg", 0.9);
+    });
+    if (blob.size > MAX_FILE_SIZE) {
+      throw new Error("A selfie capturada ultrapassou o limite de 8 MB. Tente novamente com outra câmera.");
+    }
+
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([blob], `selfie-${Date.now()}.jpg`, { type: "image/jpeg" }));
+    selfieInput.files = transfer.files;
+    stopCamera();
+    selfieInput.dispatchEvent(new Event("change", { bubbles: true }));
+  } catch (error) {
+    console.error("Não foi possível capturar a selfie.", error);
+    showFaceSearchStatus(error.message || "Não foi possível capturar a selfie. Tente novamente.", "error");
+  } finally {
+    captureSelfieButton.disabled = false;
+  }
+});
+
+closeCameraButton.addEventListener("click", () => {
+  stopCamera();
+  showFaceSearchStatus("Captura cancelada. Você ainda pode escolher uma imagem.", "");
+});
+
+window.addEventListener("pagehide", stopCamera);
 
 faceSearchForm.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -262,6 +350,35 @@ downloadMatchesButton.addEventListener("click", async () => {
 function showUploadStatus(message, state) {
   uploadStatus.textContent = message;
   uploadStatus.dataset.state = state;
+}
+
+function stopCamera() {
+  if (cameraStream) {
+    cameraStream.getTracks().forEach((track) => track.stop());
+    cameraStream = undefined;
+  }
+  cameraVideo.srcObject = null;
+  cameraPanel.hidden = true;
+  cameraStartButton.hidden = false;
+}
+
+function getCameraErrorMessage(error) {
+  if (!window.isSecureContext) {
+    return "A câmera precisa de uma conexão segura (HTTPS). Abra o site publicado ou use localhost.";
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    return "Este navegador não oferece suporte à captura pela câmera. Atualize-o ou escolha uma imagem.";
+  }
+  if (error && error.name === "NotAllowedError") {
+    return "Acesso à câmera negado. Permita o uso da câmera nas configurações do navegador e tente novamente.";
+  }
+  if (error && error.name === "NotFoundError") {
+    return "Nenhuma câmera foi encontrada neste dispositivo.";
+  }
+  if (error && error.name === "NotReadableError") {
+    return "A câmera está sendo usada por outro aplicativo. Feche-o e tente novamente.";
+  }
+  return "Não foi possível iniciar a câmera. Confira as permissões do navegador e tente novamente.";
 }
 
 function resetMatchDownload() {

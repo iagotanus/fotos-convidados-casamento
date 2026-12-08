@@ -46,12 +46,24 @@
             <p class="face-search__privacy">A comparação acontece neste navegador. Sua selfie não é enviada nem salva.</p>
           </div>
           <div class="face-search__controls">
-            <label class="selfie-picker" for="selfie-file">
-              <span class="selfie-picker__icon" aria-hidden="true">◎</span>
-              <span id="selfie-file-name" class="selfie-picker__title">Tirar ou escolher uma selfie</span>
-              <span class="selfie-picker__hint">JPEG, PNG ou WebP</span>
-              <input id="selfie-file" name="selfie" type="file" accept="image/jpeg,image/png,image/webp" capture="user">
-            </label>
+            <div class="face-search__sources">
+              <button id="camera-start-button" class="face-search__source" type="button">
+                <span class="face-search__source-icon" aria-hidden="true">◎</span>
+                <span>Tirar selfie com a câmera</span>
+              </button>
+              <label class="face-search__source face-search__file-picker" for="selfie-file">
+                <span class="face-search__source-icon" aria-hidden="true">↑</span>
+                <span id="selfie-file-name">Escolher uma selfie</span>
+                <input id="selfie-file" name="selfie" type="file" accept="image/jpeg,image/png,image/webp" capture="user">
+              </label>
+            </div>
+            <div id="camera-panel" class="face-search__camera-panel" hidden>
+              <video id="selfie-camera" class="face-search__camera-video" autoplay playsinline muted></video>
+              <div class="face-search__camera-actions">
+                <button id="capture-selfie-button" class="button button--dark" type="button">Capturar selfie</button>
+                <button id="close-camera-button" class="button face-search__camera-cancel" type="button">Cancelar</button>
+              </div>
+            </div>
             <img id="selfie-preview" class="selfie-preview" alt="Prévia da selfie selecionada" hidden>
             <div class="face-search__buttons">
               <button id="face-search-button" class="button button--dark" type="submit" data-loading="true" aria-busy="true" disabled>
