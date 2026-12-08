@@ -102,23 +102,36 @@ faceSearchForm.addEventListener("submit", async (event) => {
 
     const matches = [];
     let inaccessiblePhotos = 0;
-    for (const [index, entry] of galleryPhotos.entries()) {
-      showFaceSearchStatus(`Comparando fotos ${index + 1} de ${galleryPhotos.length}…`, "");
-      try {
-        const analysisImage = await loadImage(entry.url, true);
-        const faces = await detectFaces(faceapi, analysisImage);
-        const distance = faces.reduce(
-          (best, face) => Math.min(best, faceapi.euclideanDistance(selfieFaces[0].descriptor, face.descriptor)),
-          Infinity
-        );
-        if (distance < FACE_MATCH_THRESHOLD) {
-          matches.push({ entry: entry, distance: distance });
+    let completedPhotos = 0;
+    let nextPhotoIndex = 0;
+    const workerCount = Math.min(3, galleryPhotos.length);
+    showFaceSearchStatus(`Analisando fotos: 0 de ${galleryPhotos.length}…`, "");
+
+    const analyzeNextPhoto = async () => {
+      while (nextPhotoIndex < galleryPhotos.length) {
+        const entry = galleryPhotos[nextPhotoIndex];
+        nextPhotoIndex += 1;
+        try {
+          const analysisImage = await loadImage(entry.url, true);
+          const faces = await detectFaces(faceapi, analysisImage);
+          const distance = faces.reduce(
+            (best, face) => Math.min(best, faceapi.euclideanDistance(selfieFaces[0].descriptor, face.descriptor)),
+            Infinity
+          );
+          if (distance < FACE_MATCH_THRESHOLD) {
+            matches.push({ entry: entry, distance: distance });
+          }
+        } catch (error) {
+          console.error("Não foi possível analisar uma foto da galeria.", error);
+          inaccessiblePhotos += 1;
+        } finally {
+          completedPhotos += 1;
+          showFaceSearchStatus(`Analisando fotos: ${completedPhotos} de ${galleryPhotos.length}…`, "");
         }
-      } catch (error) {
-        console.error("Não foi possível analisar uma foto da galeria.", error);
-        inaccessiblePhotos += 1;
       }
-    }
+    };
+
+    await Promise.all(Array.from({ length: workerCount }, () => analyzeNextPhoto()));
 
     galleryPhotos.forEach((entry) => {
       entry.card.hidden = true;

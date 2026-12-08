@@ -4,7 +4,7 @@ Site estático para exibir as fotos dos convidados e permitir o envio delas a um
 
 ## Busca de fotos com selfie
 
-Na galeria, a pessoa pode tirar ou escolher uma selfie. A comparação facial é feita no navegador contra as imagens da galeria; a selfie e os descritores faciais não são enviados ao Apps Script nem armazenados. A biblioteca e os modelos de reconhecimento são carregados sob demanda do jsDelivr, portanto é necessária uma conexão com a internet para iniciar a busca. As imagens do Drive são carregadas por URLs diretas do `googleusercontent.com` para permitir a análise pelo navegador.
+Na galeria, a pessoa pode tirar ou escolher uma selfie. A comparação facial é feita no navegador contra as imagens da galeria, analisando até duas fotos ao mesmo tempo para equilibrar velocidade e uso de recursos, inclusive em celulares. A selfie e os descritores faciais não são enviados ao Apps Script nem armazenados. A biblioteca e os modelos de reconhecimento são carregados sob demanda do jsDelivr, portanto é necessária uma conexão com a internet para iniciar a busca. As imagens do Drive são carregadas por URLs diretas do `googleusercontent.com` para permitir a análise pelo navegador.
 
 O reconhecimento pode não encontrar todas as fotos e pode apresentar resultados incorretos. A selfie deve mostrar apenas uma pessoa. Os visitantes escolhem explicitamente a imagem que desejam usar na busca.
 
