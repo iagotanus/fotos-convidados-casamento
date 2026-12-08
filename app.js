@@ -580,15 +580,13 @@ function loadGallery() {
     result.photos.forEach((photo) => {
       const card = document.createElement("figure");
       const image = document.createElement("img");
-      const caption = document.createElement("figcaption");
       const imageUrl = getDriveImageUrl(photo.url);
       image.crossOrigin = "anonymous";
       image.src = imageUrl;
-      image.alt = photo.name;
+      image.alt = "Foto do casamento";
       image.loading = "lazy";
-      caption.textContent = photo.name;
       card.className = "photo-card";
-      card.append(image, caption);
+      card.append(image);
       galleryGrid.append(card);
       galleryPhotos.push({ card: card, name: photo.name, url: imageUrl });
     });

@@ -495,15 +495,6 @@ h2 {
   transform: scale(1.035);
 }
 
-.photo-card figcaption {
-  overflow: hidden;
-  padding: 12px 15px;
-  color: #5e665f;
-  font-size: .82rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .upload {
   display: grid;
   grid-template-columns: 1fr minmax(320px, .75fr);
