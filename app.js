@@ -104,7 +104,7 @@ faceSearchForm.addEventListener("submit", async (event) => {
     let inaccessiblePhotos = 0;
     let completedPhotos = 0;
     let nextPhotoIndex = 0;
-    const workerCount = Math.min(3, galleryPhotos.length);
+    const workerCount = Math.min(50, galleryPhotos.length);
     showFaceSearchStatus(`Analisando fotos: 0 de ${galleryPhotos.length}…`, "");
 
     const analyzeNextPhoto = async () => {
