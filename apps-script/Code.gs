@@ -1,6 +1,9 @@
 const FOLDER_ID = "1axKHbvB-YbZdhZV9eKSzpm0oa8jqOjJX";
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 const ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"];
+const GALLERY_CACHE_KEY = "gallery-photo-list-v1";
+const GALLERY_CACHE_TTL_SECONDS = 300;
+const GALLERY_CACHE_CHUNK_SIZE = 50;
 
 function doGet(e) {
   if (!e || !e.parameter || e.parameter.action !== "list") {
@@ -60,6 +63,11 @@ function doPost(e) {
     const folder = DriveApp.getFolderById(FOLDER_ID);
     stage = "saving file to Drive";
     const file = folder.createFile(blob);
+    try {
+      CacheService.getScriptCache().remove(GALLERY_CACHE_KEY);
+    } catch (cacheError) {
+      console.warn("Could not invalidate gallery cache: " + String(cacheError));
+    }
     console.log("UPLOAD_SUCCEEDED " + JSON.stringify({ requestId: requestId, fileId: file.getId() }));
     return uploadResult_(true, "Foto enviada! Obrigado por compartilhar esse momento com a gente.", requestId);
   } catch (error) {
@@ -76,6 +84,30 @@ function doPost(e) {
 }
 
 function listPhotos_() {
+  const cache = CacheService.getScriptCache();
+  const cachedManifest = cache.get(GALLERY_CACHE_KEY);
+  if (cachedManifest) {
+    try {
+      const manifest = JSON.parse(cachedManifest);
+      const cachedPhotos = [];
+      for (let index = 0; index < manifest.chunkCount; index += 1) {
+        const cachedChunk = cache.get(GALLERY_CACHE_KEY + "-" + index);
+        if (!cachedChunk) {
+          cachedPhotos.length = 0;
+          break;
+        }
+        cachedPhotos.push.apply(cachedPhotos, JSON.parse(cachedChunk));
+      }
+      if (cachedPhotos.length === manifest.photoCount) {
+        return cachedPhotos;
+      }
+      cache.remove(GALLERY_CACHE_KEY);
+    } catch (error) {
+      console.warn("Could not read gallery cache: " + String(error));
+      cache.remove(GALLERY_CACHE_KEY);
+    }
+  }
+
   const files = DriveApp.getFolderById(FOLDER_ID).getFiles();
   const photos = [];
   while (files.hasNext()) {
@@ -90,6 +122,22 @@ function listPhotos_() {
     });
   }
   photos.sort(function (a, b) { return b.updated - a.updated; });
+  const chunks = {};
+  for (let index = 0; index < photos.length; index += GALLERY_CACHE_CHUNK_SIZE) {
+    chunks[GALLERY_CACHE_KEY + "-" + Math.floor(index / GALLERY_CACHE_CHUNK_SIZE)] =
+      JSON.stringify(photos.slice(index, index + GALLERY_CACHE_CHUNK_SIZE));
+  }
+  try {
+    cache.remove(GALLERY_CACHE_KEY);
+    cache.putAll(chunks, GALLERY_CACHE_TTL_SECONDS);
+    cache.put(GALLERY_CACHE_KEY, JSON.stringify({
+      chunkCount: Math.ceil(photos.length / GALLERY_CACHE_CHUNK_SIZE),
+      photoCount: photos.length
+    }), GALLERY_CACHE_TTL_SECONDS);
+  } catch (error) {
+    cache.remove(GALLERY_CACHE_KEY);
+    console.warn("Could not cache gallery photos: " + String(error));
+  }
   return photos;
 }
 

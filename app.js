@@ -270,8 +270,8 @@ function loadGallery() {
   const script = document.createElement("script");
   const timeout = window.setTimeout(() => {
     cleanup();
-    galleryStatus.textContent = "Não foi possível carregar as fotos. Confira a configuração da integração e tente novamente.";
-  }, 15000);
+    galleryStatus.textContent = "O carregamento da lista de fotos demorou mais que o esperado. Confira o Apps Script e tente novamente.";
+  }, 45000);
 
   function cleanup() {
     window.clearTimeout(timeout);
