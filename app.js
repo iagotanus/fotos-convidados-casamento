@@ -238,7 +238,7 @@ faceSearchForm.addEventListener("submit", async (event) => {
     }
   } catch (error) {
     console.error("Falha na busca por selfie.", error);
-    showFaceSearchStatus("Não foi possível concluir a busca. Verifique sua conexão e tente novamente.", "error");
+    showFaceSearchStatus(error.message || "Não foi possível concluir a busca. Verifique sua conexão e tente novamente.", "error");
   } finally {
     setFaceSearchBusy(false);
   }
@@ -635,14 +635,14 @@ function requestFaceMatches(descriptor) {
     };
 
     const receiveMessage = (messageEvent) => {
-      if (
-        messageEvent.source !== frame.contentWindow
-        || messageEvent.data?.type !== "wedding-face-match"
-        || messageEvent.data.requestId !== requestId
-      ) {
+      if (messageEvent.data?.requestId !== requestId) {
         return;
       }
       cleanup();
+      if (messageEvent.data.type !== "wedding-face-match") {
+        reject(new Error("O Apps Script respondeu com uma versão incompatível. Publique a nova versão de Code.gs."));
+        return;
+      }
       resolve(messageEvent.data);
     };
 

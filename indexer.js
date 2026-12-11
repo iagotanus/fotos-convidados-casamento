@@ -96,7 +96,8 @@ async function buildFaceIndex() {
       throw new Error("O índice ultrapassou 9 MB e não pode ser salvo pelo Apps Script.");
     }
 
-    showStatus("Enviando o índice ao arquivo privado do Drive…");
+    const indexSizeMb = (new Blob([indexJson]).size / (1024 * 1024)).toFixed(1);
+    showStatus(`Enviando índice de ${indexSizeMb} MB ao arquivo privado do Drive…`);
     const response = await saveFaceIndex(indexJson, adminToken);
     if (!response.success) {
       throw new Error(response.message || "O Apps Script não conseguiu salvar o índice.");
@@ -295,19 +296,21 @@ function saveFaceIndex(indexJson, adminToken) {
       window.removeEventListener("message", receiveMessage);
     };
     const receiveMessage = (messageEvent) => {
-      if (
-        messageEvent.source !== frame.contentWindow
-        || messageEvent.data?.type !== "wedding-face-index-save"
-        || messageEvent.data.requestId !== requestId
-      ) {
+      if (messageEvent.data?.requestId !== requestId) {
         return;
       }
       cleanup();
+      if (messageEvent.data.type !== "wedding-face-index-save") {
+        reject(new Error("O Apps Script respondeu com uma versão incompatível. Publique uma nova versão do Code.gs e tente novamente."));
+        return;
+      }
       resolve(messageEvent.data);
     };
     responseTimeout = window.setTimeout(() => {
       cleanup();
-      reject(new Error("O Apps Script não confirmou o salvamento do índice."));
+      reject(new Error(
+        `O Apps Script não confirmou o salvamento (${requestId}). Confira Apps Script → Execuções; se não houver uma execução recente de doPost, publique uma nova versão e confira a URL em config.js.`
+      ));
     }, 120000);
     window.addEventListener("message", receiveMessage);
 

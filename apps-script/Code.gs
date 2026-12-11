@@ -301,7 +301,11 @@ function saveFaceIndex_(e) {
     DriveApp.getFileById(indexFileId).setContent(indexJson);
     return faceIndexResponse_("index-save", true, "Índice facial salvo no Drive privado.", requestId);
   } catch (error) {
-    console.error("FACE_INDEX_SAVE_FAILED " + String(error));
+    console.error("FACE_INDEX_SAVE_FAILED " + JSON.stringify({
+      requestId: requestId,
+      error: String(error),
+      stack: error && error.stack
+    }));
     return faceIndexResponse_(
       "index-save",
       false,
