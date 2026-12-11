@@ -10,6 +10,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="styles.css">
+    <script src="config.js" defer></script>
     <script src="app.js" defer></script>
   </head>
   <body id="top">
@@ -43,7 +44,7 @@
             <p class="eyebrow eyebrow--dark">Encontre seus registros</p>
             <h3>Você aparece em alguma foto?</h3>
             <p>Use uma selfie para encontrar fotos suas na galeria.</p>
-            <p class="face-search__privacy">A comparação acontece neste navegador. Sua selfie não é enviada nem salva.</p>
+            <p class="face-search__privacy">A selfie é analisada neste navegador. Um descritor numérico é enviado ao Apps Script para comparação e não é armazenado. O índice fica em um arquivo privado do Drive.</p>
           </div>
           <div class="face-search__controls">
             <div class="face-search__sources">
@@ -104,6 +105,7 @@
           <button id="upload-button" class="button button--dark" type="submit">Enviar fotos <span aria-hidden="true">↗</span></button>
           <p id="upload-status" class="upload-card__status" role="status" aria-live="polite">Selecione várias fotos; cada uma pode ter até 8 MB.</p>
           <iframe id="upload-frame" name="upload-frame" title="Retorno do envio da foto" class="visually-hidden"></iframe>
+          <iframe id="face-match-frame" name="face-match-frame" title="Retorno da busca facial" class="visually-hidden"></iframe>
         </form>
       </section>
     </main>

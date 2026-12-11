@@ -1,4 +1,4 @@
-const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxueILP7LDvkwXNIyuEyPwX5Os0vYQPaN2cro6Xr47DZliIs_gGfWuydnxXM90iRasV/exec";
+const APPS_SCRIPT_URL = window.WEDDING_APPS_SCRIPT_URL;
 const FACE_API_URL = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/dist/face-api.min.js";
 const FACE_API_INTEGRITY = "sha384-RJMMh0fwlB53Qq1Bn1+XUmUjo4hP+w8tsH/xyQS+yZIBHzsQHQ3a9S+OHgHRDCvz";
 const FACE_MODELS_URL = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model";
@@ -7,7 +7,6 @@ const JSZIP_INTEGRITY = "sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj
 const MAX_FILE_SIZE = 8 * 1024 * 1024;
 const GALLERY_PAGE_SIZE = 60;
 const ALLOWED_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
-const FACE_MATCH_THRESHOLD = 0.55;
 
 const galleryGrid = document.querySelector("#gallery-grid");
 const galleryStatus = document.querySelector("#gallery-status");
@@ -206,40 +205,16 @@ faceSearchForm.addEventListener("submit", async (event) => {
       return;
     }
 
-    const matches = [];
-    let inaccessiblePhotos = 0;
-    let completedPhotos = 0;
-    let nextPhotoIndex = 0;
-    const workerCount = Math.min(500, galleryPhotos.length);
-    showFaceSearchStatus(`Analisando fotos: 0 de ${galleryPhotos.length}…`, "");
+    showFaceSearchStatus("Comparando com o índice facial…", "");
+    const response = await requestFaceMatches(selfieFaces[0].descriptor);
+    if (!response.success) {
+      throw new Error(response.message || "Não foi possível consultar o índice facial.");
+    }
 
-    const analyzeNextPhoto = async () => {
-      while (nextPhotoIndex < galleryPhotos.length) {
-        const entry = galleryPhotos[nextPhotoIndex];
-        nextPhotoIndex += 1;
-        try {
-          const analysisImage = await loadImage(entry.analysisUrl, true);
-          const faces = await detectFaces(faceapi, analysisImage);
-          const distance = faces.reduce(
-            (best, face) => Math.min(best, faceapi.euclideanDistance(selfieFaces[0].descriptor, face.descriptor)),
-            Infinity
-          );
-          if (distance < FACE_MATCH_THRESHOLD) {
-            matches.push({ entry: entry, distance: distance });
-          }
-        } catch (error) {
-          console.error("Não foi possível analisar uma foto da galeria.", error);
-          inaccessiblePhotos += 1;
-        } finally {
-          completedPhotos += 1;
-          showFaceSearchStatus(`Analisando fotos: ${completedPhotos} de ${galleryPhotos.length}…`, "");
-        }
-      }
-    };
-
-    await Promise.all(Array.from({ length: workerCount }, () => analyzeNextPhoto()));
-
-    matches.sort((first, second) => first.distance - second.distance);
+    const photosById = new Map(galleryPhotos.map((entry) => [entry.id, entry]));
+    const matches = response.data.matches
+      .map((match) => ({ entry: photosById.get(match.id), distance: match.distance }))
+      .filter((match) => match.entry);
     galleryViewPhotos = matches.map(({ entry }) => entry);
     renderGalleryPhotos();
 
@@ -253,9 +228,9 @@ faceSearchForm.addEventListener("submit", async (event) => {
     galleryStatus.textContent = matchCount
       ? `${matchCount} ${matchCount === 1 ? "foto encontrada" : "fotos encontradas"} para esta selfie.`
       : "Não encontramos fotos correspondentes. Tente outra selfie ou veja a galeria completa.";
-    if (inaccessiblePhotos > 0) {
+    if (response.data.unindexedPhotoCount > 0) {
       showFaceSearchStatus(
-        `${inaccessiblePhotos} ${inaccessiblePhotos === 1 ? "foto não pôde" : "fotos não puderam"} ser analisada${inaccessiblePhotos === 1 ? "" : "s"}. ${matchCount ? "Os resultados podem estar incompletos." : "Verifique se as imagens do Drive permitem acesso pelo navegador."}`,
+        `${response.data.unindexedPhotoCount} ${response.data.unindexedPhotoCount === 1 ? "foto ainda não foi indexada" : "fotos ainda não foram indexadas"}. Os resultados podem estar incompletos; peça aos responsáveis para atualizar o índice.`,
         matchCount ? "" : "error"
       );
     } else {
@@ -607,6 +582,7 @@ function loadGallery() {
     result.photos.forEach((photo) => {
       const imageUrl = getDriveImageUrl(photo.url);
       galleryPhotos.push({
+        id: photo.id,
         name: photo.name,
         url: imageUrl,
         thumbnailUrl: getDriveImageUrlForWidth(imageUrl, 480),
@@ -647,6 +623,64 @@ function getDriveImageUrlForWidth(imageUrl, width) {
   return imageUrl.replace(/=w\d+$/, `=w${width}`);
 }
 
+function requestFaceMatches(descriptor) {
+  return new Promise((resolve, reject) => {
+    const requestId = crypto.randomUUID();
+    const frame = document.querySelector("#face-match-frame");
+    let responseTimeout;
+
+    const cleanup = () => {
+      window.clearTimeout(responseTimeout);
+      window.removeEventListener("message", receiveMessage);
+    };
+
+    const receiveMessage = (messageEvent) => {
+      if (
+        messageEvent.source !== frame.contentWindow
+        || messageEvent.data?.type !== "wedding-face-match"
+        || messageEvent.data.requestId !== requestId
+      ) {
+        return;
+      }
+      cleanup();
+      resolve(messageEvent.data);
+    };
+
+    responseTimeout = window.setTimeout(() => {
+      cleanup();
+      reject(new Error("A consulta do índice demorou mais que o esperado. Tente novamente."));
+    }, 45000);
+    window.addEventListener("message", receiveMessage);
+
+    const form = document.createElement("form");
+    form.method = "post";
+    form.action = APPS_SCRIPT_URL;
+    form.target = frame.name;
+    form.hidden = true;
+    const fields = {
+      action: "match",
+      requestId,
+      descriptor: Array.from(descriptor).join(",")
+    };
+    for (const [name, value] of Object.entries(fields)) {
+      const input = document.createElement("input");
+      input.type = "hidden";
+      input.name = name;
+      input.value = value;
+      form.append(input);
+    }
+    document.body.append(form);
+    try {
+      form.submit();
+    } catch (error) {
+      cleanup();
+      reject(error);
+    } finally {
+      form.remove();
+    }
+  });
+}
+
 uploadForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const files = Array.from(photoInput.files);
@@ -662,7 +696,7 @@ uploadForm.addEventListener("submit", async (event) => {
     return;
   }
   if (!APPS_SCRIPT_URL) {
-    showUploadStatus("O envio ainda não está configurado. A URL do Apps Script precisa ser adicionada ao app.js.", "error");
+    showUploadStatus("O envio ainda não está configurado. Confira a URL do Apps Script em config.js.", "error");
     return;
   }
 

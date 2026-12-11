@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f8f5ef">
+    <title>Atualizar índice facial | Fotos do casamento</title>
+    <link rel="stylesheet" href="styles.css">
+    <script src="config.js" defer></script>
+    <script src="indexer.js" defer></script>
+  </head>
+  <body>
+    <main class="indexer">
+      <p class="eyebrow eyebrow--dark">Área administrativa</p>
+      <h1>Atualizar índice facial</h1>
+      <div class="indexer__card">
+        <p>Esta ferramenta analisa fotos novas ou alteradas e salva o índice completo no arquivo privado do Drive. O processamento acontece neste navegador; mantenha esta aba aberta até terminar.</p>
+        <p class="indexer__warning">Os descritores faciais são dados biométricos. O índice local fica neste navegador e a cópia central é privada no Drive. Não compartilhe o token administrativo nem o arquivo do índice.</p>
+        <label class="indexer__label" for="index-admin-token">Token administrativo do Apps Script</label>
+        <input id="index-admin-token" class="indexer__token" type="password" autocomplete="off" spellcheck="false">
+        <div class="indexer__actions">
+          <button id="build-face-index" class="button button--dark" type="button">Gerar / atualizar índice</button>
+          <button id="clear-local-face-index" class="button indexer__clear" type="button">Apagar cópia local</button>
+        </div>
+        <progress id="face-index-progress" class="indexer__progress" max="1" value="0" hidden></progress>
+        <p id="face-index-status" class="indexer__status" role="status" aria-live="polite">Aguardando atualização.</p>
+      </div>
+      <p><a href="index.html">Voltar à galeria</a></p>
+      <iframe id="indexer-response-frame" name="indexer-response-frame" title="Retorno da atualização do índice" class="visually-hidden"></iframe>
+    </main>
+  </body>
+</html>
