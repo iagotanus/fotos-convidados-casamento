@@ -5,11 +5,13 @@ const FACE_MODELS_URL = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.1
 const JSZIP_URL = "https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js";
 const JSZIP_INTEGRITY = "sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG";
 const MAX_FILE_SIZE = 8 * 1024 * 1024;
+const GALLERY_PAGE_SIZE = 60;
 const ALLOWED_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const FACE_MATCH_THRESHOLD = 0.55;
 
 const galleryGrid = document.querySelector("#gallery-grid");
 const galleryStatus = document.querySelector("#gallery-status");
+const galleryLoadMore = document.querySelector("#gallery-load-more");
 const faceSearchForm = document.querySelector("#face-search-form");
 const selfieInput = document.querySelector("#selfie-file");
 const selfieFileName = document.querySelector("#selfie-file-name");
@@ -31,6 +33,8 @@ const fileName = document.querySelector("#file-name");
 const uploadButton = document.querySelector("#upload-button");
 const uploadStatus = document.querySelector("#upload-status");
 let galleryPhotos = [];
+let galleryViewPhotos = [];
+let galleryRenderedCount = 0;
 let selfiePreviewUrl = "";
 let faceApiPromise;
 let faceModelsPromise;
@@ -171,6 +175,8 @@ closeCameraButton.addEventListener("click", () => {
 
 window.addEventListener("pagehide", stopCamera);
 
+galleryLoadMore.addEventListener("click", renderNextGalleryPage);
+
 faceSearchForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   resetMatchDownload();
@@ -204,7 +210,7 @@ faceSearchForm.addEventListener("submit", async (event) => {
     let inaccessiblePhotos = 0;
     let completedPhotos = 0;
     let nextPhotoIndex = 0;
-    const workerCount = Math.min(50, galleryPhotos.length);
+    const workerCount = Math.min(2, galleryPhotos.length);
     showFaceSearchStatus(`Analisando fotos: 0 de ${galleryPhotos.length}…`, "");
 
     const analyzeNextPhoto = async () => {
@@ -212,7 +218,7 @@ faceSearchForm.addEventListener("submit", async (event) => {
         const entry = galleryPhotos[nextPhotoIndex];
         nextPhotoIndex += 1;
         try {
-          const analysisImage = await loadImage(entry.url, true);
+          const analysisImage = await loadImage(entry.analysisUrl, true);
           const faces = await detectFaces(faceapi, analysisImage);
           const distance = faces.reduce(
             (best, face) => Math.min(best, faceapi.euclideanDistance(selfieFaces[0].descriptor, face.descriptor)),
@@ -233,14 +239,9 @@ faceSearchForm.addEventListener("submit", async (event) => {
 
     await Promise.all(Array.from({ length: workerCount }, () => analyzeNextPhoto()));
 
-    galleryPhotos.forEach((entry) => {
-      entry.card.hidden = true;
-    });
     matches.sort((first, second) => first.distance - second.distance);
-    matches.forEach(({ entry }) => {
-      entry.card.hidden = false;
-      galleryGrid.append(entry.card);
-    });
+    galleryViewPhotos = matches.map(({ entry }) => entry);
+    renderGalleryPhotos();
 
     const matchCount = matches.length;
     matchedPhotos = matches.map(({ entry }) => entry);
@@ -472,13 +473,39 @@ function setFaceSearchBusy(isBusy) {
 }
 
 function resetGallerySearch() {
-  galleryPhotos.forEach((entry) => {
-    entry.card.hidden = false;
-    galleryGrid.append(entry.card);
-  });
+  galleryViewPhotos = galleryPhotos;
+  renderGalleryPhotos();
   galleryStatus.textContent = galleryPhotos.length
     ? `${galleryPhotos.length} ${galleryPhotos.length === 1 ? "foto" : "fotos"} na galeria`
     : "Ainda não há fotos na galeria. Envie a primeira!";
+}
+
+function renderGalleryPhotos() {
+  galleryGrid.replaceChildren();
+  galleryRenderedCount = 0;
+  renderNextGalleryPage();
+}
+
+function renderNextGalleryPage() {
+  const endIndex = Math.min(galleryRenderedCount + GALLERY_PAGE_SIZE, galleryViewPhotos.length);
+  for (; galleryRenderedCount < endIndex; galleryRenderedCount += 1) {
+    const entry = galleryViewPhotos[galleryRenderedCount];
+    if (!entry.card) {
+      const card = document.createElement("figure");
+      const image = document.createElement("img");
+      image.crossOrigin = "anonymous";
+      image.src = entry.thumbnailUrl;
+      image.alt = "Foto do casamento";
+      image.loading = "lazy";
+      card.className = "photo-card";
+      card.append(image);
+      entry.card = card;
+    }
+    galleryGrid.append(entry.card);
+  }
+  const remainingPhotos = galleryViewPhotos.length - galleryRenderedCount;
+  galleryLoadMore.hidden = remainingPhotos === 0;
+  galleryLoadMore.textContent = `Carregar mais fotos (${remainingPhotos})`;
 }
 
 function loadFaceApi() {
@@ -578,18 +605,16 @@ function loadGallery() {
     galleryGrid.replaceChildren();
     galleryPhotos = [];
     result.photos.forEach((photo) => {
-      const card = document.createElement("figure");
-      const image = document.createElement("img");
       const imageUrl = getDriveImageUrl(photo.url);
-      image.crossOrigin = "anonymous";
-      image.src = imageUrl;
-      image.alt = "Foto do casamento";
-      image.loading = "lazy";
-      card.className = "photo-card";
-      card.append(image);
-      galleryGrid.append(card);
-      galleryPhotos.push({ card: card, name: photo.name, url: imageUrl });
+      galleryPhotos.push({
+        name: photo.name,
+        url: imageUrl,
+        thumbnailUrl: getDriveImageUrlForWidth(imageUrl, 480),
+        analysisUrl: getDriveImageUrlForWidth(imageUrl, 640)
+      });
     });
+    galleryViewPhotos = galleryPhotos;
+    renderGalleryPhotos();
     galleryLoading = false;
     updateFaceSearchButton();
     galleryStatus.textContent = result.photos.length
@@ -616,6 +641,10 @@ function getDriveImageUrl(imageUrl) {
   return fileId
     ? `https://lh3.googleusercontent.com/d/${encodeURIComponent(fileId)}=w1600`
     : imageUrl;
+}
+
+function getDriveImageUrlForWidth(imageUrl, width) {
+  return imageUrl.replace(/=w\d+$/, `=w${width}`);
 }
 
 uploadForm.addEventListener("submit", async (event) => {
