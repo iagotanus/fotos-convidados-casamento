@@ -5,6 +5,8 @@ const GALLERY_CACHE_KEY = "gallery-photo-list-v2";
 const GALLERY_CACHE_TTL_SECONDS = 300;
 const GALLERY_CACHE_CHUNK_SIZE = 50;
 const FACE_INDEX_FORMAT = "wedding-face-index-v1";
+const FACE_INDEX_MANIFEST_FORMAT = "wedding-face-index-manifest-v2";
+const FACE_INDEX_CHUNK_PREFIX = "wedding-facial-index-chunk-";
 const FACE_DESCRIPTOR_LENGTH = 128;
 const FACE_MATCH_THRESHOLD = 0.55;
 const MAX_FACE_INDEX_CHARS = 9 * 1024 * 1024;
@@ -38,6 +40,12 @@ function doPost(e) {
   }
   if (action === "saveFaceIndex") {
     return saveFaceIndex_(e);
+  }
+  if (action === "saveFaceIndexChunk") {
+    return saveFaceIndexChunk_(e);
+  }
+  if (action === "saveFaceIndexManifest") {
+    return saveFaceIndexManifest_(e);
   }
 
   const requestId = e && e.parameter ? e.parameter.requestId || "" : "";
@@ -206,56 +214,49 @@ function matchFaces_(e) {
     }
 
     const index = JSON.parse(DriveApp.getFileById(indexFileId).getBlob().getDataAsString("UTF-8"));
-    if (
-      index.format !== FACE_INDEX_FORMAT
-      || index.version !== 1
-      || !Array.isArray(index.photos)
-      || !Number.isInteger(index.vectorCount)
-      || index.vectorCount < 0
-      || typeof index.vectors !== "string"
-    ) {
-      throw new Error("Formato de índice inválido.");
-    }
-    const vectorBytes = new Uint8Array(
-      index.vectors ? Utilities.base64Decode(index.vectors) : []
-    );
-    if (vectorBytes.byteLength !== index.vectorCount * FACE_DESCRIPTOR_LENGTH * 4) {
-      throw new Error("Dados do índice inconsistentes.");
+    let chunkReferences;
+    if (index.format === FACE_INDEX_MANIFEST_FORMAT) {
+      validateFaceIndexManifest_(index, false);
+      chunkReferences = index.chunks;
+    } else {
+      chunkReferences = [null];
     }
 
-    const vectorView = new DataView(vectorBytes.buffer);
     const thresholdSquared = FACE_MATCH_THRESHOLD * FACE_MATCH_THRESHOLD;
     const matches = [];
-    index.photos.forEach(function (photo) {
-      if (
-        !photo
-        || typeof photo.id !== "string"
-        || !Number.isInteger(photo.offset)
-        || !Number.isInteger(photo.count)
-        || photo.offset < 0
-        || photo.count < 0
-        || photo.offset + photo.count > index.vectorCount
-      ) {
-        throw new Error("Lista de fotos do índice inválida.");
+    const indexedIds = new Set();
+    chunkReferences.forEach(function (reference) {
+      const faceIndex = reference
+        ? readFaceIndexChunk_(reference, false)
+        : index;
+      validateFaceIndex_(faceIndex, false);
+      const vectorBytes = new Uint8Array(
+        faceIndex.vectors ? Utilities.base64Decode(faceIndex.vectors) : []
+      );
+      if (vectorBytes.byteLength !== faceIndex.vectorCount * FACE_DESCRIPTOR_LENGTH * 4) {
+        throw new Error("Dados do índice inconsistentes.");
       }
-      let bestDistanceSquared = Infinity;
-      for (let faceIndex = photo.offset; faceIndex < photo.offset + photo.count; faceIndex += 1) {
-        let distanceSquared = 0;
-        const vectorOffset = faceIndex * FACE_DESCRIPTOR_LENGTH * 4;
-        for (let component = 0; component < FACE_DESCRIPTOR_LENGTH; component += 1) {
-          const value = vectorView.getFloat32(vectorOffset + component * 4, true);
-          const difference = descriptor[component] - value;
-          distanceSquared += difference * difference;
+      const vectorView = new DataView(vectorBytes.buffer);
+      faceIndex.photos.forEach(function (photo) {
+        indexedIds.add(photo.id);
+        let bestDistanceSquared = Infinity;
+        for (let face = photo.offset; face < photo.offset + photo.count; face += 1) {
+          let distanceSquared = 0;
+          const vectorOffset = face * FACE_DESCRIPTOR_LENGTH * 4;
+          for (let component = 0; component < FACE_DESCRIPTOR_LENGTH; component += 1) {
+            const value = vectorView.getFloat32(vectorOffset + component * 4, true);
+            const difference = descriptor[component] - value;
+            distanceSquared += difference * difference;
+          }
+          bestDistanceSquared = Math.min(bestDistanceSquared, distanceSquared);
         }
-        bestDistanceSquared = Math.min(bestDistanceSquared, distanceSquared);
-      }
-      if (bestDistanceSquared < thresholdSquared) {
-        matches.push({ id: photo.id, distance: Math.sqrt(bestDistanceSquared) });
-      }
+        if (bestDistanceSquared < thresholdSquared) {
+          matches.push({ id: photo.id, distance: Math.sqrt(bestDistanceSquared) });
+        }
+      });
     });
     matches.sort(function (first, second) { return first.distance - second.distance; });
 
-    const indexedIds = new Set(index.photos.map(function (photo) { return photo.id; }));
     const unindexedPhotoCount = listPhotos_().reduce(function (count, photo) {
       return count + (indexedIds.has(photo.id) ? 0 : 1);
     }, 0);
@@ -315,7 +316,151 @@ function saveFaceIndex_(e) {
   }
 }
 
-function validateFaceIndex_(index) {
+function saveFaceIndexChunk_(e) {
+  const requestId = e && e.parameter ? e.parameter.requestId || "" : "";
+  try {
+    validateFaceIndexAdminRequest_(e, requestId);
+    const chunkJson = e.parameter.indexChunk || "";
+    if (!chunkJson || chunkJson.length > MAX_FACE_INDEX_CHARS) {
+      throw new Error("Parte do índice vazia ou grande demais.");
+    }
+    const chunk = JSON.parse(chunkJson);
+    validateFaceIndex_(chunk);
+
+    const file = DriveApp.createFile(
+      FACE_INDEX_CHUNK_PREFIX + requestId + ".json",
+      chunkJson,
+      MimeType.PLAIN_TEXT
+    );
+    file.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE);
+    return faceIndexResponse_("index-save-chunk", true, "Parte do índice salva.", requestId, {
+      fileId: file.getId()
+    });
+  } catch (error) {
+    console.error("FACE_INDEX_CHUNK_SAVE_FAILED " + JSON.stringify({
+      requestId: requestId,
+      error: String(error),
+      stack: error && error.stack
+    }));
+    return faceIndexResponse_("index-save-chunk", false, "Não foi possível salvar uma parte do índice.", requestId);
+  }
+}
+
+function saveFaceIndexManifest_(e) {
+  const requestId = e && e.parameter ? e.parameter.requestId || "" : "";
+  try {
+    validateFaceIndexAdminRequest_(e, requestId);
+    const manifestJson = e.parameter.manifest || "";
+    if (!manifestJson || manifestJson.length > MAX_FACE_INDEX_CHARS) {
+      throw new Error("Manifesto do índice vazio ou grande demais.");
+    }
+    const manifest = JSON.parse(manifestJson);
+    validateFaceIndexManifest_(manifest, true);
+
+    const indexFileId = PropertiesService.getScriptProperties().getProperty("FACIAL_INDEX_FILE_ID");
+    if (!indexFileId) {
+      throw new Error("Arquivo de índice privado não configurado.");
+    }
+    const indexFile = DriveApp.getFileById(indexFileId);
+    const previousManifest = JSON.parse(indexFile.getBlob().getDataAsString("UTF-8"));
+    indexFile.setContent(manifestJson);
+    if (previousManifest.format === FACE_INDEX_MANIFEST_FORMAT) {
+      previousManifest.chunks.forEach(function (chunk) {
+        try {
+          DriveApp.getFileById(chunk.fileId).setTrashed(true);
+        } catch (cleanupError) {
+          console.warn("Could not remove previous facial-index chunk: " + String(cleanupError));
+        }
+      });
+    }
+    return faceIndexResponse_("index-save-manifest", true, "Índice facial salvo no Drive privado.", requestId);
+  } catch (error) {
+    console.error("FACE_INDEX_MANIFEST_SAVE_FAILED " + JSON.stringify({
+      requestId: requestId,
+      error: String(error),
+      stack: error && error.stack
+    }));
+    return faceIndexResponse_(
+      "index-save-manifest",
+      false,
+      "Não foi possível salvar o índice. Confira a configuração e tente novamente.",
+      requestId
+    );
+  }
+}
+
+function validateFaceIndexAdminRequest_(e, requestId) {
+  if (!/^[0-9a-f-]{36}$/i.test(requestId)) {
+    throw new Error("Identificador de atualização inválido.");
+  }
+  const expectedToken = PropertiesService.getScriptProperties().getProperty("FACIAL_INDEX_ADMIN_TOKEN");
+  if (!expectedToken || e.parameter.adminToken !== expectedToken) {
+    throw new Error("Token administrativo inválido.");
+  }
+}
+
+function readFaceIndexChunk_(reference, validateVectors) {
+  if (
+    !reference
+    || typeof reference.fileId !== "string"
+    || !/^[A-Za-z0-9_-]+$/.test(reference.fileId)
+  ) {
+    throw new Error("Referência de parte do índice inválida.");
+  }
+  const file = DriveApp.getFileById(reference.fileId);
+  if (file.isTrashed() || file.getName().indexOf(FACE_INDEX_CHUNK_PREFIX) !== 0) {
+    throw new Error("Arquivo de parte do índice inválido.");
+  }
+  const chunk = JSON.parse(file.getBlob().getDataAsString("UTF-8"));
+  validateFaceIndex_(chunk, validateVectors);
+  if (
+    chunk.photos.length !== reference.photoCount
+    || chunk.vectorCount !== reference.vectorCount
+  ) {
+    throw new Error("Os dados da parte do índice não correspondem ao manifesto.");
+  }
+  return chunk;
+}
+
+function validateFaceIndexManifest_(manifest, validateChunks) {
+  if (
+    !manifest
+    || manifest.format !== FACE_INDEX_MANIFEST_FORMAT
+    || manifest.version !== 2
+    || !Array.isArray(manifest.chunks)
+    || manifest.chunks.length === 0
+  ) {
+    throw new Error("Manifesto de índice inválido.");
+  }
+  const seenFileIds = new Set();
+  const seenPhotoIds = new Set();
+  manifest.chunks.forEach(function (reference) {
+    if (
+      !reference
+      || typeof reference.fileId !== "string"
+      || !/^[A-Za-z0-9_-]+$/.test(reference.fileId)
+      || seenFileIds.has(reference.fileId)
+      || !Number.isInteger(reference.photoCount)
+      || reference.photoCount < 0
+      || !Number.isInteger(reference.vectorCount)
+      || reference.vectorCount < 0
+    ) {
+      throw new Error("Lista de partes do índice inválida.");
+    }
+    seenFileIds.add(reference.fileId);
+    if (validateChunks) {
+      const chunk = readFaceIndexChunk_(reference, true);
+      chunk.photos.forEach(function (photo) {
+        if (seenPhotoIds.has(photo.id)) {
+          throw new Error("Uma foto aparece mais de uma vez no índice.");
+        }
+        seenPhotoIds.add(photo.id);
+      });
+    }
+  });
+}
+
+function validateFaceIndex_(index, validateVectors) {
   if (
     !index
     || index.format !== FACE_INDEX_FORMAT
@@ -349,9 +494,11 @@ function validateFaceIndex_(index) {
     throw new Error("Quantidade de descritores inconsistente.");
   }
 
-  const vectorBytes = index.vectors ? Utilities.base64Decode(index.vectors) : [];
-  if (vectorBytes.length !== index.vectorCount * FACE_DESCRIPTOR_LENGTH * 4) {
-    throw new Error("Tamanho dos descritores inconsistente.");
+  if (validateVectors !== false) {
+    const vectorBytes = index.vectors ? Utilities.base64Decode(index.vectors) : [];
+    if (vectorBytes.length !== index.vectorCount * FACE_DESCRIPTOR_LENGTH * 4) {
+      throw new Error("Tamanho dos descritores inconsistente.");
+    }
   }
 }
 

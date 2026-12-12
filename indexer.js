@@ -2,8 +2,9 @@ const FACE_API_URL = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/d
 const FACE_API_INTEGRITY = "sha384-RJMMh0fwlB53Qq1Bn1+XUmUjo4hP+w8tsH/xyQS+yZIBHzsQHQ3a9S+OHgHRDCvz";
 const FACE_MODELS_URL = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model";
 const FACE_INDEX_FORMAT = "wedding-face-index-v1";
+const FACE_INDEX_MANIFEST_FORMAT = "wedding-face-index-manifest-v2";
 const FACE_DESCRIPTOR_LENGTH = 128;
-const MAX_INDEX_BYTES = 9 * 1024 * 1024;
+const MAX_INDEX_CHUNK_BYTES = 4 * 1024 * 1024;
 const indexButton = document.querySelector("#build-face-index");
 const clearLocalButton = document.querySelector("#clear-local-face-index");
 const adminTokenInput = document.querySelector("#index-admin-token");
@@ -90,20 +91,38 @@ async function buildFaceIndex() {
     )) {
       throw new Error("Atualização cancelada. O índice central anterior foi preservado.");
     }
-    const index = createFaceIndex(completedRecords);
-    const indexJson = JSON.stringify(index);
-    if (new Blob([indexJson]).size > MAX_INDEX_BYTES) {
-      throw new Error("O índice ultrapassou 9 MB e não pode ser salvo pelo Apps Script.");
+    const indexChunks = createFaceIndexChunks(completedRecords);
+    const indexSizeMb = (
+      indexChunks.reduce((size, chunk) => size + new Blob([chunk]).size, 0) / (1024 * 1024)
+    ).toFixed(1);
+    showStatus(`Enviando índice de ${indexSizeMb} MB em ${indexChunks.length} partes…`);
+    const savedChunks = [];
+    for (const [chunkIndex, indexChunk] of indexChunks.entries()) {
+      showStatus(`Enviando parte ${chunkIndex + 1} de ${indexChunks.length}…`);
+      const response = await saveFaceIndexChunk(indexChunk, adminToken);
+      if (!response.success) {
+        throw new Error(response.message || `Não foi possível salvar a parte ${chunkIndex + 1} do índice.`);
+      }
+      const chunk = JSON.parse(indexChunk);
+      savedChunks.push({
+        fileId: response.data.fileId,
+        photoCount: chunk.photos.length,
+        vectorCount: chunk.vectorCount
+      });
     }
 
-    const indexSizeMb = (new Blob([indexJson]).size / (1024 * 1024)).toFixed(1);
-    showStatus(`Enviando índice de ${indexSizeMb} MB ao arquivo privado do Drive…`);
-    const response = await saveFaceIndex(indexJson, adminToken);
+    const manifest = {
+      format: FACE_INDEX_MANIFEST_FORMAT,
+      version: 2,
+      generatedAt: new Date().toISOString(),
+      chunks: savedChunks
+    };
+    const response = await saveFaceIndexManifest(JSON.stringify(manifest), adminToken);
     if (!response.success) {
       throw new Error(response.message || "O Apps Script não conseguiu salvar o índice.");
     }
 
-    const indexedCount = index.photos.length;
+    const indexedCount = completedRecords.length;
     const failureMessage = failures.length
       ? ` ${failures.length} fotos falharam e permanecem sem índice; execute novamente para tentar de novo.`
       : "";
@@ -118,6 +137,61 @@ async function buildFaceIndex() {
     indexButton.disabled = false;
     clearLocalButton.disabled = false;
   }
+}
+
+function createFaceIndexChunks(records) {
+  if (records.length === 0) {
+    return [JSON.stringify(createFaceIndex(records))];
+  }
+
+  const chunks = [];
+  let chunkRecords = [];
+  let vectorCount = 0;
+  let estimatedBytes = 256;
+
+  const saveChunk = () => {
+    if (chunkRecords.length === 0) {
+      return;
+    }
+    const indexJson = JSON.stringify(createFaceIndex(chunkRecords));
+    if (new Blob([indexJson]).size > MAX_INDEX_CHUNK_BYTES) {
+      throw new Error("Uma parte do índice ultrapassou 4 MB. O índice não foi enviado.");
+    }
+    chunks.push(indexJson);
+    chunkRecords = [];
+    vectorCount = 0;
+    estimatedBytes = 256;
+  };
+
+  records.forEach((record) => {
+    const recordVectorCount = record.descriptors.length;
+    const nextVectorCount = vectorCount + recordVectorCount;
+    const photoOffset = vectorCount;
+    const photoMetadataBytes = JSON.stringify({
+      id: record.id,
+      offset: photoOffset,
+      count: recordVectorCount
+    }).length + 1;
+    const nextEstimatedBytes = 256
+      + 4 * Math.ceil(nextVectorCount * FACE_DESCRIPTOR_LENGTH * 4 / 3)
+      + estimatedBytes - 256
+      + photoMetadataBytes;
+
+    if (chunkRecords.length > 0 && nextEstimatedBytes > MAX_INDEX_CHUNK_BYTES) {
+      saveChunk();
+    }
+
+    const offset = vectorCount;
+    chunkRecords.push(record);
+    vectorCount += recordVectorCount;
+    estimatedBytes += JSON.stringify({
+      id: record.id,
+      offset: offset,
+      count: recordVectorCount
+    }).length + 1;
+  });
+  saveChunk();
+  return chunks;
 }
 
 function createFaceIndex(records) {
@@ -286,7 +360,25 @@ function storeRecord(database, record) {
   });
 }
 
-function saveFaceIndex(indexJson, adminToken) {
+function saveFaceIndexChunk(indexChunk, adminToken) {
+  return sendFaceIndexRequest(
+    "saveFaceIndexChunk",
+    "wedding-face-index-save-chunk",
+    { indexChunk: indexChunk },
+    adminToken
+  );
+}
+
+function saveFaceIndexManifest(manifestJson, adminToken) {
+  return sendFaceIndexRequest(
+    "saveFaceIndexManifest",
+    "wedding-face-index-save-manifest",
+    { manifest: manifestJson },
+    adminToken
+  );
+}
+
+function sendFaceIndexRequest(action, responseType, payload, adminToken) {
   return new Promise((resolve, reject) => {
     const requestId = crypto.randomUUID();
     const frame = document.querySelector("#indexer-response-frame");
@@ -300,7 +392,7 @@ function saveFaceIndex(indexJson, adminToken) {
         return;
       }
       cleanup();
-      if (messageEvent.data.type !== "wedding-face-index-save") {
+      if (messageEvent.data.type !== responseType) {
         reject(new Error("O Apps Script respondeu com uma versão incompatível. Publique uma nova versão do Code.gs e tente novamente."));
         return;
       }
@@ -320,10 +412,10 @@ function saveFaceIndex(indexJson, adminToken) {
     form.target = frame.name;
     form.hidden = true;
     const fields = {
-      action: "saveFaceIndex",
+      action: action,
       requestId: requestId,
       adminToken: adminToken,
-      index: indexJson
+      ...payload
     };
     for (const [name, value] of Object.entries(fields)) {
       const input = document.createElement("input");
