@@ -176,7 +176,7 @@ function requestGalleryPhotos() {
     const timeout = window.setTimeout(() => {
       cleanup();
       reject(new Error("O Apps Script demorou demais para listar as fotos."));
-    }, 45000);
+    }, 300000);
     const cleanup = () => {
       window.clearTimeout(timeout);
       script.remove();

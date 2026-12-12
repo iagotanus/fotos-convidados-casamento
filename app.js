@@ -560,7 +560,7 @@ function loadGallery() {
     galleryLoading = false;
     updateFaceSearchButton();
     galleryStatus.textContent = "O carregamento da lista de fotos demorou mais que o esperado. Confira o Apps Script e tente novamente.";
-  }, 45000);
+  }, 300000);
 
   function cleanup() {
     window.clearTimeout(timeout);
@@ -649,7 +649,7 @@ function requestFaceMatches(descriptor) {
     responseTimeout = window.setTimeout(() => {
       cleanup();
       reject(new Error("A consulta do índice demorou mais que o esperado. Tente novamente."));
-    }, 45000);
+    }, 300000);
     window.addEventListener("message", receiveMessage);
 
     const form = document.createElement("form");
@@ -759,7 +759,7 @@ function uploadFile(file) {
     responseTimeout = window.setTimeout(() => {
       cleanup();
       reject(new Error("Não foi possível confirmar o envio. Confira a implantação do Apps Script."));
-    }, 45000);
+    }, 300000);
     window.addEventListener("message", receiveMessage);
 
     const form = document.createElement("form");
